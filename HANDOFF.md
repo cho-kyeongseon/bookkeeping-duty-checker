@@ -6,6 +6,12 @@
 - 색 구분: 남색 = 의무 있음, 회색 = 의무 없음, 초록 = 유리(단순경비율), 주황 = 불리(기준경비율).
 - 기준금액은 2026.10.1. 시행 현행 조문과 2027.1.1. 시행예정 조문으로 대조 완료.
 
+## 저장소·배포
+- GitHub: https://github.com/cho-kyeongseon/bookkeeping-duty-checker (main)
+- Vercel 프로젝트: bookkeeping-duty-checker (main 푸시 시 자동 배포)
+- USB 드라이브는 소유자 정보가 없어 git `safe.directory`에 이 폴더를 등록해 두었다. 다른 PC에서는 다시 등록해야 한다.
+- PowerShell 실행 정책 때문에 `npx` 대신 `npx.cmd`를 쓴다.
+
 ## 판정하지 않는 예외
 - 현금영수증 미가입·발급 위반에 따른 단순경비율 배제(영 제143조⑦ 3·4호)
 - 재정경제부령 영세사업 특례(영 제208조⑤2호 단서)
