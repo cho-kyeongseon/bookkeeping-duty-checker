@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>장부 의무 판정기</title>
+<meta name="description" content="업종과 수입금액으로 복식부기의무, 단순경비율, 성실신고확인 대상을 판정합니다.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=Noto+Serif+KR:wght@600;800&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: 왼쪽 입력 원장(ledger) / 오른쪽 판정 3장, 아래 기준표. 좁으면 한 열로 */
+:root{
+  --bg:#ebe6dc; --panel:#f6f3ec; --ink:#262420; --muted:#6c665b; --line:#d3ccbe;
+  --accent:#8a5a2b; --accent-soft:#efe1cc; --hl:#f4e46a;
+  --duty:#2c4c78; --duty-bg:#dbe4f0;   /* 의무 있음 */
+  --good:#1f6b4a; --good-bg:#dcefe4;   /* 유리 */
+  --bad:#9a4d12;  --bad-bg:#f7e2cf;    /* 불리 */
+  --none:#5c5850; --none-bg:#e7e3da;   /* 의무 없음 */
+  --head:#2a2824; --head-fg:#f3efe6;
+  --f-display:"Noto Serif KR","Apple SD Gothic Neo",serif;
+  --f-body:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  --f-num:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#1c1b18; --panel:#26241f; --ink:#ece7dc; --muted:#a39c8e; --line:#3b3830;
+  --accent:#d39a5f; --accent-soft:#3a2d1f; --hl:#6b5f17;
+  --duty:#a9c2e8; --duty-bg:#1f2b3d; --good:#7fd3a6; --good-bg:#1f3a2c;
+  --bad:#f0a66a; --bad-bg:#3d2a1a; --none:#b9b2a4; --none-bg:#2f2d27;
+  --head:#0f0e0c; --head-fg:#ece7dc; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#1c1b18; --panel:#26241f; --ink:#ece7dc; --muted:#a39c8e; --line:#3b3830;
+  --accent:#d39a5f; --accent-soft:#3a2d1f; --hl:#6b5f17;
+  --duty:#a9c2e8; --duty-bg:#1f2b3d; --good:#7fd3a6; --good-bg:#1f3a2c;
+  --bad:#f0a66a; --bad-bg:#3d2a1a; --none:#b9b2a4; --none-bg:#2f2d27;
+  --head:#0f0e0c; --head-fg:#ece7dc; color-scheme:dark}
+
+*{box-sizing:border-box}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:40px 64px}
+.wrap{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+.eyebrow{font-size:11px;letter-spacing:.18em;font-weight:700;color:var(--muted);display:flex;align-items:center;gap:8px}
+.eyebrow::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent)}
+h1{font-family:var(--f-display);font-weight:800;font-size:clamp(26px,4.2vw,40px);line-height:1.25;margin:8px 0 0;text-wrap:balance}
+h1 em{font-style:normal;color:var(--accent)}
+.lede{color:var(--muted);margin:10px 0 0;max-width:62ch}
+h2{font-family:var(--f-display);font-size:18px;margin:0}
+
+.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:24px;align-items:start}
+@media (max-width:820px){.grid{grid-template-columns:1fr}}
+
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:22px;display:flex;flex-direction:column;gap:18px;min-width:0}
+.rows{display:flex;flex-direction:column;gap:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-bottom:14px;border-bottom:1px dashed var(--line)}
+.row .full{grid-column:1/-1}
+.row .sel{display:flex;gap:8px;align-items:end}
+.row .sel .field{flex:1;min-width:0}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+label,.lbl{font-size:12px;font-weight:700;color:var(--muted)}
+.tag{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;background:var(--accent-soft);color:var(--accent);margin-left:4px}
+select,input[type=text],input[type=search]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:9px 10px;width:100%;min-width:0}
+input.amt{font-family:var(--f-num);text-align:right;font-variant-numeric:tabular-nums}
+input:disabled{opacity:.45}
+select:focus,input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.unit{position:relative}
+.unit input{padding-right:44px}
+.unit span{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--muted);pointer-events:none}
+.read{font-size:12px;color:var(--muted);text-align:right;min-height:1.2em;font-variant-numeric:tabular-nums}
+
+/* 업종 검색 */
+.search{position:relative}
+.search input{padding-left:32px}
+.search::before{content:"";position:absolute;left:11px;top:50%;width:11px;height:11px;border:2px solid var(--muted);border-radius:50%;transform:translateY(-62%)}
+.search::after{content:"";position:absolute;left:21px;top:56%;width:6px;height:2px;background:var(--muted);transform:rotate(45deg)}
+.sug{position:absolute;z-index:15;left:0;right:0;top:calc(100% + 4px);background:var(--panel);border:1px solid var(--line);border-radius:6px;
+  box-shadow:0 8px 24px rgb(0 0 0 / .14);max-height:260px;overflow-y:auto;margin:0;padding:4px;list-style:none}
+.sug li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 10px;border-radius:4px;cursor:pointer;font-size:14px}
+.sug li[aria-selected="true"],.sug li:hover{background:var(--accent-soft)}
+.sug li small{color:var(--muted);font-size:12px;white-space:nowrap}
+.sug li .pro{color:var(--duty);font-weight:700}
+.sug .empty{color:var(--muted);cursor:default}
+.picked{font-size:12px;color:var(--muted);min-height:1.2em}
+.picked b{color:var(--accent)}
+
+button{font:inherit;cursor:pointer;border-radius:4px}
+.btn-x{background:none;border:1px solid var(--line);color:var(--muted);width:38px;height:40px;flex:none}
+.btn-x:hover{color:var(--bad);border-color:var(--bad)}
+.btn-add{align-self:flex-start;background:none;border:1px dashed var(--accent);color:var(--accent);padding:7px 14px;font-weight:700;font-size:13px}
+.btn-add:hover{background:var(--accent-soft)}
+.opts{display:flex;flex-direction:column;gap:10px}
+.chk{display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--ink);font-weight:500;cursor:pointer}
+.chk input{margin-top:5px;accent-color:var(--accent);width:16px;height:16px;flex:none}
+.chk small{display:block;color:var(--muted);font-weight:400;font-size:12px}
+.foot{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px}
+.foot .fine{flex:1 1 220px}
+.btn-go{background:var(--head);color:var(--head-fg);border:0;padding:12px 26px;font-weight:700;font-size:15px;margin-left:auto}
+.btn-go:hover{background:var(--accent)}
+
+.verdicts{display:flex;flex-direction:column;gap:14px;min-width:0}
+.out-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.legend{display:flex;gap:6px;flex-wrap:wrap}
+.legend .pill{font-size:11px;padding:2px 8px}
+.v{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--none);border-radius:6px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.v.duty{border-left-color:var(--duty)} .v.good{border-left-color:var(--good)} .v.bad{border-left-color:var(--bad)}
+.v-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.v-title{font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--muted)}
+.pill{font-size:13px;font-weight:700;padding:3px 10px;border-radius:999px;white-space:nowrap;background:var(--none-bg);color:var(--none)}
+.pill.duty{background:var(--duty-bg);color:var(--duty)} .pill.good{background:var(--good-bg);color:var(--good)} .pill.bad{background:var(--bad-bg);color:var(--bad)}
+.v-main{font-family:var(--f-display);font-size:21px;font-weight:800;line-height:1.3}
+.meter{height:6px;background:var(--none-bg);border-radius:3px;position:relative;overflow:hidden}
+.meter i{position:absolute;inset:0 auto 0 0;background:var(--accent);border-radius:3px}
+.v-calc{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.v-calc b{color:var(--ink);font-family:var(--f-num);font-weight:500}
+.v-why{font-size:13px;margin:0}
+.conv{font-size:12px;color:var(--muted);background:var(--bg);border-radius:4px;padding:8px 10px;font-family:var(--f-num);overflow-x:auto;white-space:nowrap}
+.wait{border:1px dashed var(--line);border-radius:6px;padding:28px 20px;color:var(--muted);font-size:14px;text-align:center}
+.stale{font-size:13px;font-weight:700;color:var(--bad);background:var(--bad-bg);border-radius:4px;padding:8px 12px}
+.is-stale .v{opacity:.5}
+
+.tbl-wrap{overflow-x:auto;border-radius:6px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:13px;font-variant-numeric:tabular-nums}
+th{background:var(--head);color:var(--head-fg);text-align:left;font-weight:700;padding:12px 14px}
+th.sin{color:var(--hl)}
+td{padding:11px 14px;border-top:1px solid var(--line);background:var(--panel)}
+tr.on td{background:var(--accent-soft);font-weight:700}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px 18px;font-size:13px;min-width:0}
+.note h3{font-size:14px;margin:0 0 6px;color:var(--accent)}
+.note p{margin:0}
+.fine{font-size:12px;color:var(--muted);margin:0}
+@media (prefers-reduced-motion:no-preference){.meter i{transition:width .3s ease}}
+.sum{display:none}
+@media (max-width:820px){
+  body.judged{padding-top:calc(72px + env(safe-area-inset-top,0px))}
+  body.judged .sum{display:flex}
+  .sum{position:fixed;left:0;right:0;top:0;z-index:20;gap:8px;flex-wrap:wrap;align-items:center;
+    background:var(--head);color:var(--head-fg);
+    padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px))}
+  .sum .s-l{font-size:11px;font-weight:700;letter-spacing:.08em;opacity:.7;margin-right:2px}
+  .sum .pill{font-size:12px}
+  .sum a{margin-left:auto;color:var(--head-fg);font-size:12px;font-weight:700}
+  #result{scroll-margin-top:calc(80px + env(safe-area-inset-top,0px))}
+}
+</style>
+</head>
+<body>
+
+<div class="sum" id="sum" aria-hidden="true"></div>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">THEORY · WHO MUST KEEP BOOKS</div>
+    <h1>장부 의무는 <em>직전 연도 수입금액</em>과 업종으로 정합니다</h1>
+    <p class="lede">업종을 검색하거나 고르고 수입금액을 넣은 뒤 판정하기를 누르세요. 복식부기의무, 단순경비율 적용, 성실신고확인 대상 여부를 알려줍니다. 여러 업종을 함께 하면 주업종 기준으로 환산합니다.</p>
+  </header>
+
+  <div class="grid">
+    <form class="panel" id="form" aria-labelledby="in-h">
+      <h2 id="in-h">사업 정보</h2>
+      <div class="rows" id="rows"></div>
+      <button class="btn-add" id="add" type="button">+ 업종 추가 (겸영)</button>
+      <div class="opts">
+        <label class="chk"><input type="checkbox" id="isNew"><span>올해 신규 개업<small>직전 연도 수입금액이 없으므로 간편장부대상자입니다.</small></span></label>
+        <label class="chk"><input type="checkbox" id="isPro"><span>전문직 사업자<small>의료업·수의업·약국(영 제147조의2)과 변호사·세무사·회계사·건축사 등(부가세법 시행령 제109조②7호). 금액과 관계없이 복식부기의무, 단순경비율 배제.</small></span></label>
+        <label class="chk"><input type="checkbox" id="isSvc"><span>가·나 업종 중 별표 3의3 사업서비스업<small>성실신고확인 기준만 5억원으로 낮아집니다(영 제133조① 단서).</small></span></label>
+      </div>
+      <div class="foot">
+        <p class="fine">금액은 만원 단위입니다. 예) 3억 = 30000. 사업용 유형자산 양도로 생긴 수입금액은 빼고 넣으세요.</p>
+        <button class="btn-go" type="submit" id="go">판정하기</button>
+      </div>
+    </form>
+
+    <section class="verdicts" id="result">
+      <div class="out-h"><h2>판정 결과</h2>
+        <div class="legend" aria-label="색 범례"><span class="pill duty">의무 있음</span><span class="pill">의무 없음</span><span class="pill good">유리</span><span class="pill bad">불리</span></div>
+      </div>
+      <div class="verdicts" aria-live="polite" id="out"><div class="wait">업종과 수입금액, 체크사항을 입력한 뒤<br><b>판정하기</b>를 누르면 결과가 여기에 나옵니다.</div></div>
+    </section>
+  </div>
+
+  <section style="display:flex;flex-direction:column;gap:12px">
+    <h2>업종별 기준금액</h2>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>업종 묶음</th><th>복식부기의무 (직전 이상)</th><th>단순경비율 (직전 미만)</th><th class="sin">성실신고확인 (당해 이상)</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="notes">
+    <div class="note"><h3>의무와 경비율의 차이</h3><p>복식부기와 성실신고확인은 법이 정한 의무라서 지키지 않으면 가산세 등 불이익이 따릅니다. 경비율은 의무가 아니라 장부 없이 신고(추계)할 때 소득을 계산하는 방법이라 유리하거나 불리할 뿐입니다.</p></div>
+    <div class="note"><h3>경비율이란</h3><p>장부 없이 신고할 때 법으로 정해진 비율만큼 경비를 인정합니다. 예를 들어 경비율이 91%면 수입금액의 91%가 경비로 빠지고 나머지 9%가 소득이 됩니다. 비율은 업종코드마다 국세청이 고시합니다.</p></div>
+    <div class="note"><h3>단순경비율과 기준경비율</h3><p>단순경비율은 수입 전체에 높은 비율을 곱합니다. 기준경비율 대상은 주요경비(매입비·임차료·인건비)를 증빙으로 빼고 나머지에만 낮은 기준경비율을 적용합니다. 복식부기의무자가 추계하면 기준경비율의 1/2만 인정됩니다.</p></div>
+    <div class="note"><h3>겸영 환산</h3><p>수입금액이 가장 큰 업종이 주업종입니다. 환산액 = 주업종 수입 + 다른 업종 수입 × (주업종 기준금액 ÷ 그 업종 기준금액). 사업장이 2곳 이상일 때도 같습니다.</p></div>
+    <div class="note"><h3>업종 검색 결과는 참고용</h3><p>검색어는 대표 업종을 법령의 가·나·다 목에 맞춰 묶은 것입니다. 실제 분류는 사업자등록의 업종코드로 정해지므로, 애매하면 업종코드 조회로 확인하세요.</p></div>
+    <div class="note"><h3>이 도구가 판정하지 않는 예외</h3><p>현금영수증가맹점 의무 가입자가 가입하지 않았거나, 발급 위반으로 한 해에 3회 이상(합계 100만원 이상) 또는 5회 이상 통보받으면 그 해에는 단순경비율을 쓸 수 없습니다(영 제143조⑦). 재정경제부령으로 정하는 영세사업은 복식부기 기준이 따로 있습니다(영 제208조⑤2호 단서).</p></div>
+  </section>
+  <p class="fine">근거: 소득세법 제70조의2, 소득세법 시행령 제133조·제143조·제147조의2·제208조, 부가가치세법 시행령 제42조·제109조. 2026년 10월 1일 시행 현행 조문과 2027년 1월 1일 시행예정 조문으로 기준금액을 대조했습니다. 수업용 판정 도구이므로 실제 신고 전에는 업종코드와 최신 고시를 확인하세요.</p>
+</div>
+
+<script>
+// 기준금액 (만원)
+const G = {
+  A:{name:"가. 도소매·농림어업·광업·부동산매매 등", short:"가. 도소매 등", book:30000, simple:6000, sincere:150000},
+  B:{name:"나. 제조·숙박·음식점·건설·운수·정보통신 등", short:"나. 제조·음식점 등", book:15000, simple:3600, sincere:75000},
+  C:{name:"다. 부동산임대·전문서비스·교육·보건·개인서비스 등", short:"다. 서비스·임대 등", book:7500, simple:2400, sincere:50000},
+  D:{name:"인적용역 (부가세 면세, 프리랜서 등)", short:"인적용역", book:7500, simple:3600, sincere:50000}
+};
+const GL = {A:"가",B:"나",C:"다",D:"인적용역"};
+
+// 업종 검색 사전: [이름, 묶음, 추가 검색어, 전문직]
+const IND = [
+  // 가
+  ["농업 (작물·축산)","A","농사 과수 축산 농장"],["임업","A","산림 벌목"],["어업 (양식 포함)","A","수산 양식 어선"],["광업","A","채석 채굴"],
+  ["도매업","A","도매 유통 납품"],["식자재 도매","A","식자재 유통"],["소매업","A","판매 가게 상점"],["편의점","A","편의점"],
+  ["슈퍼마켓·마트","A","슈퍼 마트 식료품"],["온라인 쇼핑몰 (전자상거래 소매)","A","스마트스토어 쿠팡 오픈마켓 인터넷쇼핑 통신판매"],
+  ["의류·잡화 소매","A","옷가게 신발 가방 액세서리"],["화장품 소매","A","화장품"],["꽃집","A","화원 꽃"],["문구점","A","문구 팬시"],
+  ["주유소","A","주유 기름"],["자동차 판매","A","자동차 딜러 중고차"],["휴대폰 판매점","A","핸드폰 대리점"],["부동산매매업","A","주택신축판매 매매사업자"],
+  ["비주거용 건물 건설업","A","상가 공장 건물 건설"],["약국","A","약사",1],
+  // 나
+  ["제조업","B","공장 생산 가공"],["식품 제조","B","반찬 떡 식품가공"],["의류 제조","B","봉제 의류공장"],
+  ["음식점업","B","식당 외식"],["한식·중식·일식 음식점","B","식당 한식당 중국집 일식집 분식"],["카페·커피전문점","B","커피 카페 디저트"],
+  ["제과점·베이커리","B","빵집 베이커리"],["치킨·피자 전문점","B","치킨집 피자"],["주점·호프","B","술집 호프 포차"],
+  ["숙박업","B","숙박"],["펜션·게스트하우스","B","펜션 민박 게하"],["모텔·호텔","B","모텔 호텔"],
+  ["건설업 (주거용 등)","B","건설 시공 공사"],["인테리어·실내건축 공사","B","인테리어 리모델링 도배 타일"],["주거용 건물 개발·공급업","B","주택 개발 분양"],
+  ["운수업","B","운송"],["개인택시","B","택시"],["화물운송","B","화물차 트럭 용달"],["창고업","B","물류창고 보관"],
+  ["정보통신업","B","IT"],["소프트웨어·앱 개발","B","개발자 SI 프로그램 웹개발 앱개발"],["출판업","B","출판사 전자책"],
+  ["영상·방송 제작","B","영상제작 방송 프로덕션"],["통신업","B","통신"],["금융업","B","대부업 금융"],["보험대리점","B","보험 대리점 GA"],
+  ["상품중개업","B","중개 구매대행 무역중개"],["전기·가스 공급업","B","전기 가스 태양광발전"],["수도·하수·폐기물처리","B","폐기물 하수"],["원료재생업 (재활용)","B","재활용 고물"],
+  // 다
+  ["주택 임대업","C","원룸 임대 월세 전세"],["상가·사무실 임대업","C","상가임대 건물주 오피스"],["공인중개사 (부동산중개)","C","부동산 중개 복덕방"],["부동산 관리업","C","건물관리 관리사무소"],
+  ["광고대행","C","광고 마케팅 대행"],["디자인업","C","디자인 시각디자인 인테리어디자인"],["경영컨설팅","C","컨설팅 자문"],
+  ["청소·방역","C","청소 방역 소독"],["경비·보안","C","경비 보안"],["인력공급","C","인력사무소 파견"],["렌탈·임대서비스","C","렌탈 대여 장비임대"],["여행사","C","여행 투어"],
+  ["학원","C","입시 보습 어학원 학원"],["교습소·공부방","C","공부방 과외교습"],["어린이집·요양원","C","어린이집 요양 사회복지"],
+  ["헬스장","C","피트니스 헬스 짐"],["필라테스·요가","C","필라테스 요가 PT"],["PC방","C","피씨방"],["노래연습장","C","노래방 코인노래방"],["골프연습장","C","스크린골프 골프"],["당구장","C","당구"],
+  ["협회 및 단체","C","협회 단체 조합"],["미용실","C","헤어 미용"],["네일·피부관리","C","네일 피부 에스테틱 왁싱"],["세탁소","C","세탁 빨래방"],
+  ["자동차 정비","C","카센터 정비 수리"],["휴대폰·가전 수리","C","수리"],["사진관","C","사진 스튜디오"],["가구내 고용활동","C","가사도우미 입주"],
+  ["변호사","C","법률",1],["세무사","C","세무 기장",1],["공인회계사","C","회계사 회계",1],["변리사","C","특허",1],["법무사","C","등기",1],
+  ["감정평가사","C","감정평가",1],["공인노무사","C","노무",1],["관세사 (통관업)","C","통관 관세",1],["손해사정인","C","손해사정",1],
+  ["건축사","C","건축설계 설계사무소",1],["기술사·측량","C","기술사 측량",1],["경영지도사·기술지도사","C","지도사",1],
+  ["병원·의원","C","의사 의원 병원 클리닉",1],["치과","C","치과의사",1],["한의원","C","한의사",1],["동물병원","C","수의사",1],
+  // 인적용역
+  ["프리랜서 강사 (강연료)","D","강사 강연 특강 3.3"],["작가·저술가","D","작가 글 저술 원고료"],["번역가","D","번역 통역 교정"],
+  ["웹툰·일러스트 작가","D","웹툰 만화 일러스트 삽화"],["작곡가·가수·배우·성우","D","연예인 배우 가수 작곡 성우"],
+  ["보험설계사","D","보험모집 설계사 FC"],["학습지 방문교사","D","학습지 방문교사"],["방문판매원","D","방판 외판원"],
+  ["배달 라이더","D","배달 라이더 배민 쿠팡이츠"],["대리운전 기사","D","대리운전 대리기사"],["운동선수·코치","D","선수 코치 트레이너 심판"],
+  ["유튜버·1인 크리에이터 (시설·직원 없음)","D","유튜버 크리에이터 인플루언서 BJ 스트리머"]
+];
+
+const $ = s => document.querySelector(s);
+let rows = [{id:1, g:"A", prev:"25000", curr:"28000", pick:""}];
+let nextId = 2, judged = false;
+
+function man(v){
+  v = Math.round(v);
+  if(!v) return "0원";
+  const eok = Math.floor(v/10000), rest = v%10000;
+  let s = "";
+  if(eok) s += eok.toLocaleString("ko-KR")+"억";
+  if(rest) s += (s?" ":"")+rest.toLocaleString("ko-KR")+"만";
+  return s+"원";
+}
+const num = s => { const n = parseFloat(String(s).replace(/[^\d.]/g,"")); return isNaN(n)?0:n; };
+const fmtIn = s => s===""?"":num(s).toLocaleString("ko-KR");
+const esc = s => s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function renderRows(){
+  const isNew = $("#isNew").checked;
+  $("#rows").innerHTML = rows.map((r,i)=>`
+    <div class="row" data-id="${r.id}">
+      <div class="field full"><label for="q${r.id}">업종 검색${rows.length>1?" "+(i+1):""}</label>
+        <div class="search"><input type="search" id="q${r.id}" data-k="q" autocomplete="off" placeholder="예: 카페, 학원, 프리랜서 강사, 스마트스토어" role="combobox" aria-expanded="false" aria-controls="s${r.id}" aria-autocomplete="list"><ul class="sug" id="s${r.id}" role="listbox" hidden></ul></div>
+        <div class="picked" id="pk${r.id}">${r.pick?`검색 선택: <b>${esc(r.pick)}</b> → ${GL[r.g]}`:""}</div>
+      </div>
+      <div class="full sel">
+        <div class="field"><label for="g${r.id}">업종 묶음</label>
+          <select id="g${r.id}" data-k="g">${Object.entries(G).map(([k,v])=>`<option value="${k}"${k===r.g?" selected":""}>${v.name}</option>`).join("")}</select>
+        </div>
+        ${rows.length>1?`<button class="btn-x" type="button" data-del="${r.id}" aria-label="업종 ${i+1} 삭제">✕</button>`:""}
+      </div>
+      <div class="field"><label for="p${r.id}">직전 연도 수입금액</label>
+        <div class="unit"><input type="text" class="amt" inputmode="numeric" id="p${r.id}" data-k="prev" value="${isNew?"":fmtIn(r.prev)}" ${isNew?"disabled placeholder='신규 개업'":""}><span>만원</span></div>
+        <div class="read" id="rp${r.id}">${!isNew&&num(r.prev)?man(num(r.prev)):""}</div></div>
+      <div class="field"><label for="c${r.id}">당해 연도 수입금액<span class="tag">성실신고용</span></label>
+        <div class="unit"><input type="text" class="amt" inputmode="numeric" id="c${r.id}" data-k="curr" value="${fmtIn(r.curr)}"><span>만원</span></div>
+        <div class="read" id="rc${r.id}">${num(r.curr)?man(num(r.curr)):""}</div></div>
+    </div>`).join("");
+}
+
+// 검색
+function matches(q){
+  q = q.replace(/\s+/g,"").toLowerCase();
+  if(!q) return [];
+  return IND.filter(([n,,kw])=>(n+kw).replace(/\s+/g,"").toLowerCase().includes(q)).slice(0,12);
+}
+function showSug(id, q){
+  const ul = $("#s"+id), inp = $("#q"+id), list = matches(q);
+  if(!q.trim()){ ul.hidden = true; inp.setAttribute("aria-expanded","false"); return; }
+  ul.innerHTML = list.length ? list.map(([n,g,,pro],i)=>`<li role="option" id="o${id}-${i}" data-i="${IND.findIndex(x=>x[0]===n)}" aria-selected="${i===0}"><span>${esc(n)}${pro?' <span class="pro">전문직</span>':""}</span><small>${G[g].short}</small></li>`).join("")
+    : `<li class="empty">찾는 업종이 없습니다. 아래 업종 묶음에서 직접 고르세요.</li>`;
+  ul.hidden = false; inp.setAttribute("aria-expanded","true");
+}
+function pick(id, idx){
+  const [n,g,,pro] = IND[idx], r = rows.find(x=>x.id===id);
+  r.g = g; r.pick = n;
+  $("#g"+id).value = g;
+  $("#pk"+id).innerHTML = `검색 선택: <b>${esc(n)}</b> → ${GL[g]}${pro?" · 전문직 체크됨":""}`;
+  if(pro) $("#isPro").checked = true;
+  const inp = $("#q"+id); inp.value = ""; $("#s"+id).hidden = true; inp.setAttribute("aria-expanded","false");
+  markStale();
+}
+
+$("#rows").addEventListener("input", e=>{
+  const el = e.target, id = +el.closest(".row").dataset.id, r = rows.find(x=>x.id===id);
+  if(el.dataset.k==="q"){ showSug(id, el.value); return; }
+  if(el.dataset.k==="g"){ r.g = el.value; r.pick = ""; $("#pk"+id).textContent = ""; }
+  else {
+    const raw = el.value.replace(/[^\d]/g,"");
+    r[el.dataset.k] = raw;
+    const pos = el.value.length - el.selectionStart;
+    el.value = raw?(+raw).toLocaleString("ko-KR"):"";
+    const np = Math.max(0, el.value.length-pos); el.setSelectionRange(np,np);
+    $((el.dataset.k==="prev"?"#rp":"#rc")+id).textContent = raw?man(+raw):"";
+  }
+  markStale();
+});
+$("#rows").addEventListener("keydown", e=>{
+  if(e.target.dataset.k!=="q") return;
+  const id = +e.target.closest(".row").dataset.id, ul = $("#s"+id);
+  if(ul.hidden) return;
+  const items = [...ul.querySelectorAll("li[data-i]")];
+  let cur = items.findIndex(li=>li.getAttribute("aria-selected")==="true");
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+    e.preventDefault(); if(!items.length) return;
+    cur = (cur + (e.key==="ArrowDown"?1:-1) + items.length) % items.length;
+    items.forEach((li,i)=>li.setAttribute("aria-selected", i===cur));
+    items[cur].scrollIntoView({block:"nearest"});
+  } else if(e.key==="Enter"){
+    e.preventDefault(); if(items[cur]) pick(id, +items[cur].dataset.i);
+  } else if(e.key==="Escape"){ ul.hidden = true; }
+});
+$("#rows").addEventListener("mousedown", e=>{
+  const li = e.target.closest("li[data-i]"); if(!li) return;
+  e.preventDefault(); pick(+li.closest(".row").dataset.id, +li.dataset.i);
+});
+$("#rows").addEventListener("focusout", e=>{
+  if(e.target.dataset.k==="q") setTimeout(()=>{ const ul = e.target.parentElement.querySelector(".sug"); if(ul) ul.hidden = true; }, 120);
+});
+$("#rows").addEventListener("click", e=>{
+  const d = e.target.closest("[data-del]"); if(!d) return;
+  rows = rows.filter(r=>r.id!==+d.dataset.del); renderRows(); markStale();
+});
+$("#add").addEventListener("click", ()=>{ rows.push({id:nextId++, g:"C", prev:"", curr:"", pick:""}); renderRows(); $("#q"+(nextId-1)).focus(); markStale(); });
+$("#isNew").addEventListener("change", ()=>{ renderRows(); markStale(); });
+$("#isPro").addEventListener("change", markStale);
+$("#isSvc").addEventListener("change", markStale);
+$("#form").addEventListener("submit", e=>{
+  e.preventDefault(); judged = true; compute(); document.body.classList.add("judged");
+  if(window.matchMedia("(max-width:820px)").matches) $("#result").scrollIntoView({behavior:"smooth",block:"start"});
+});
+
+function markStale(){
+  if(!judged) return;
+  const out = $("#out");
+  out.classList.add("is-stale");
+  if(!out.querySelector(".stale")) out.insertAdjacentHTML("afterbegin",`<div class="stale">입력이 바뀌었습니다. 판정하기를 다시 누르세요.</div>`);
+}
+
+function thr(g, crit){
+  if(crit==="sincere" && $("#isSvc").checked && (g==="A"||g==="B")) return 50000;
+  return G[g][crit];
+}
+// 겸영 환산(영 제208조⑦): 수입이 가장 큰 업종 = 주업종
+function convert(field, crit){
+  const live = rows.filter(r=>num(r[field])>0);
+  if(!live.length) return {main:rows[0].g, total:0, parts:[]};
+  const main = live.reduce((a,b)=>num(b[field])>num(a[field])?b:a).g;
+  let total = 0; const parts = [];
+  live.forEach(r=>{
+    const f = thr(main,crit)/thr(r.g,crit); total += num(r[field])*f;
+    parts.push(f===1?`${man(num(r[field]))}`:`${man(num(r[field]))}×${thr(main,crit).toLocaleString()}/${thr(r.g,crit).toLocaleString()}`);
+  });
+  return {main, total, parts, multi: live.length>1};
+}
+
+function card({cls,title,pill,main,val,limit,cmpLabel,why,conv}){
+  const pct = limit? Math.min(100, val/limit*100):0;
+  return `<article class="v ${cls}">
+    <div class="v-top"><span class="v-title">${title}</span><span class="pill ${cls}">${pill}</span></div>
+    <div class="v-main">${main}</div>
+    ${limit!=null?`<div class="meter" role="img" aria-label="기준금액 대비 ${pct.toFixed(0)}%"><i style="width:${pct}%"></i></div>
+    <div class="v-calc">${cmpLabel} <b>${man(val)}</b> / 기준 <b>${man(limit)}</b></div>`:""}
+    ${conv?`<div class="conv">환산: ${conv}</div>`:""}
+    <p class="v-why">${why}</p></article>`;
+}
+
+function compute(){
+  const isNew = $("#isNew").checked, isPro = $("#isPro").checked;
+  const bk = convert("prev","book"), sp = convert("prev","simple"), sc = convert("curr","sincere"), cb = convert("curr","book");
+  const out = [], sum = [];
+
+  // 1. 복식부기의무 (의무 있음/없음)
+  if(isPro){
+    out.push(card({cls:"duty",title:"장부 유형",pill:"의무 있음",main:"복식부기의무자",val:null,limit:null,
+      why:"전문직 사업자는 수입금액과 관계없이 복식부기로 장부를 써야 합니다."}));
+    sum.push(["duty","복식부기 의무"]);
+  } else if(isNew){
+    out.push(card({cls:"",title:"장부 유형",pill:"의무 없음",main:"간편장부대상자",val:null,limit:null,
+      why:"신규 개업자는 직전 연도 수입금액이 없으므로 첫 해는 간편장부로 작성할 수 있습니다. 다음 해에는 올해 수입금액으로 다시 판정합니다."}));
+    sum.push(["","간편장부"]);
+  } else {
+    const L = G[bk.main].book, y = bk.total>=L;
+    out.push(card({cls:y?"duty":"",title:"장부 유형",pill:y?"의무 있음":"의무 없음",
+      main:y?"복식부기의무자":"간편장부대상자",val:bk.total,limit:L,cmpLabel:"직전 연도",
+      conv:bk.multi?bk.parts.join(" + "):"",
+      why:y?`${G[bk.main].short} 기준 ${man(L)} 이상이라 복식부기로 장부를 써야 합니다.`
+           :`간편장부로 작성할 수 있습니다. 기준까지 ${man(L-bk.total)} 남았고, 기준 이상이 되면 다음 해부터 복식부기 의무가 생깁니다.`}));
+    sum.push(y?["duty","복식부기 의무"]:["","간편장부"]);
+  }
+
+  // 2. 경비율 (유리/불리)
+  {
+    let y, why, val, L, lbl, conv="";
+    const currOver = cb.total >= G[cb.main].book;
+    if(isPro){ y=false; why="전문직 사업자는 단순경비율을 적용받을 수 없습니다."; }
+    else if(isNew){
+      L=G[cb.main].book; val=cb.total; lbl="당해 연도"; y = val<L; conv=cb.multi?cb.parts.join(" + "):"";
+      why = y?"신규 개업자는 올해 수입금액이 복식부기의무 기준 미만이면 단순경비율을 적용합니다."
+             :"신규 개업자라도 올해 수입금액이 복식부기의무 기준 이상이면 기준경비율을 적용합니다.";
+    } else {
+      L=G[sp.main].simple; val=sp.total; lbl="직전 연도"; conv=sp.multi?sp.parts.join(" + "):"";
+      y = val<L && !currOver;
+      why = val>=L ? `직전 연도 수입금액이 ${G[sp.main].short} 기준 ${man(L)} 이상이라 기준경비율을 적용합니다. 주요경비 증빙이 없으면 소득이 크게 잡힙니다.`
+          : currOver ? "직전 연도는 기준 미만이지만 올해 수입금액이 복식부기의무 기준 이상이라 단순경비율이 배제됩니다."
+          : `기준 ${man(L)} 미만이라 단순경비율을 적용합니다. 여유 ${man(L-val)}.`;
+    }
+    out.push(card({cls:y?"good":"bad",title:"장부 없이 신고할 때 경비율",pill:y?"유리":"불리",
+      main:y?"단순경비율 적용":"기준경비율 적용",val,limit:L??null,cmpLabel:lbl,conv,why}));
+    sum.push(y?["good","단순경비율"]:["bad","기준경비율"]);
+  }
+
+  // 3. 성실신고확인 (의무 있음/없음)
+  {
+    const L = thr(sc.main,"sincere"), y = sc.total>=L;
+    out.push(card({cls:y?"duty":"",title:"성실신고확인",pill:y?"의무 있음":"의무 없음",
+      main:y?"성실신고확인 대상":"성실신고확인 대상 아님",val:sc.total,limit:L,cmpLabel:"당해 연도",
+      conv:sc.multi?sc.parts.join(" + "):"",
+      why:y?"당해 연도 수입금액이 기준 이상입니다. 세무사 등의 성실신고확인서를 내야 하고, 신고기한은 다음 해 6월 30일까지입니다(법 제70조의2)."
+           :`일반 종합소득세 신고를 합니다. 기준까지 ${man(L-sc.total)} 남았습니다.`}));
+    sum.push(y?["duty","성실신고 의무"]:["","성실신고 없음"]);
+  }
+  const outEl = $("#out");
+  outEl.classList.remove("is-stale");
+  outEl.innerHTML = out.join("");
+  $("#sum").innerHTML = `<span class="s-l">판정</span>${sum.map(([c,t])=>`<span class="pill ${c}">${t}</span>`).join("")}<a href="#result">자세히 ↓</a>`;
+  renderTable();
+}
+function renderTable(){
+  const on = new Set(rows.map(r=>r.g));
+  $("#tbody").innerHTML = Object.entries(G).map(([k,v])=>`<tr class="${judged&&on.has(k)?"on":""}">
+    <td>${v.name}</td><td>${man(v.book)}</td><td>${man(v.simple)}</td><td>${man(v.sincere)}</td></tr>`).join("");
+}
+renderRows(); renderTable();
+</script>
+</body>
+</html>

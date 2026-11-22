@@ -1,0 +1,16 @@
+# 원본 자료·큰 파일
+*.pdf
+*.pptx
+*.xlsx
+*.hwp
+*.zip
+*.png
+*.jpg
+
+# 환경/도구
+.env*
+.vercel
+node_modules/
+.claude/settings.local.json
+Thumbs.db
+desktop.ini
